@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rep: [0]
+        rep: [1, 2, 3, 4, 5]
         workload: [fds-jlumbroso, fds-manual, fds-rmz]
         os: [ubuntu-latest, ubuntu-24.04-arm]
         mode: [default, nodiscard]
@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rep: [0]
+        rep: [1, 2, 3, 4, 5]
         os: [ubuntu-latest, ubuntu-24.04-arm]
         mode: [default, nodiscard]
     runs-on: ${{ matrix.os }}
