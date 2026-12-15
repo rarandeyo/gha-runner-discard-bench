@@ -1,0 +1,188 @@
+name: impact-measure
+
+on:
+  push:
+    branches: [impact-measure]
+    paths:
+      - impact/**
+      - .github/workflows/impact-measure.yml
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [0]
+        workload: [fds-jlumbroso, fds-manual, fds-rmz]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        mode: [default, nodiscard]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      M_OUT_DIR: ${{ github.workspace }}/../measure-out
+      M_LABEL: ${{ matrix.os }}
+      M_MODE: ${{ matrix.mode }}
+      M_REP: ${{ matrix.rep }}
+      M_JOB: ${{ matrix.workload }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Machine and mode
+        run: |
+          impact/m.sh setmode "$M_MODE"
+          impact/m.sh info
+          df --human-readable --inodes /
+          df --human-readable /
+          impact/m.sh begin job total
+
+      - name: Measure begin (jlumbroso)
+        if: matrix.workload == 'fds-jlumbroso'
+        run: impact/m.sh begin fds-jlumbroso action
+      - name: jlumbroso/free-disk-space v1.3.1 (default inputs)
+        id: jlumbroso
+        if: matrix.workload == 'fds-jlumbroso'
+        continue-on-error: true
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+      - name: Measure end (jlumbroso)
+        if: always() && matrix.workload == 'fds-jlumbroso'
+        run: impact/m.sh end fds-jlumbroso action "${{ steps.jlumbroso.outcome }}"
+
+      - name: sudo rm -rf of preinstalled directories
+        if: matrix.workload == 'fds-manual'
+        run: impact/m.sh run fds-manual rm -- sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+
+      - name: Measure begin (rmz)
+        if: matrix.workload == 'fds-rmz'
+        run: impact/m.sh begin fds-rmz action
+      - name: endersonmenezes/free-disk-space v4.1.1 with rmz
+        id: rmz
+        if: matrix.workload == 'fds-rmz'
+        continue-on-error: true
+        uses: endersonmenezes/free-disk-space@4516616667e257a13e9a7738695253958f4bb4c6 # v4.1.1
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_folders: /opt/hostedtoolcache/CodeQL
+          rm_cmd: rmz
+          strict: true
+      - name: Measure end (rmz)
+        if: always() && matrix.workload == 'fds-rmz'
+        run: impact/m.sh end fds-rmz action "${{ steps.rmz.outcome }}"
+
+      - name: Job total
+        if: always()
+        run: |
+          impact/m.sh end job total done
+          df --human-readable --inodes /
+          df --human-readable /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: impact-${{ matrix.workload }}-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.rep }}
+          path: ${{ github.workspace }}/../measure-out
+          if-no-files-found: warn
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [0]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        mode: [default, nodiscard]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      M_OUT_DIR: ${{ github.workspace }}/../measure-out
+      M_LABEL: ${{ matrix.os }}
+      M_MODE: ${{ matrix.mode }}
+      M_REP: ${{ matrix.rep }}
+      M_JOB: build
+      SRC: ${{ github.workspace }}/../src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Machine and mode
+        run: |
+          impact/m.sh setmode "$M_MODE"
+          impact/m.sh info
+          mkdir -p "$SRC"
+          impact/m.sh begin job total
+
+      - name: Node (expressjs/express v5.1.0)
+        run: |
+          impact/m.sh run node clone -- git clone --quiet --depth 1 --branch v5.1.0 https://github.com/expressjs/express "$SRC/express"
+          cd "$SRC/express"
+          "$GITHUB_WORKSPACE/impact/m.sh" run node npm-ci-1 -- npm ci --no-audit --no-fund
+          "$GITHUB_WORKSPACE/impact/m.sh" run node npm-test -- npm test
+          "$GITHUB_WORKSPACE/impact/m.sh" run node npm-ci-2 -- npm ci --no-audit --no-fund
+
+      - name: Rust (BurntSushi/ripgrep 14.1.1)
+        run: |
+          impact/m.sh run rust clone -- git clone --quiet --depth 1 --branch 14.1.1 https://github.com/BurntSushi/ripgrep "$SRC/ripgrep"
+          cd "$SRC/ripgrep"
+          "$GITHUB_WORKSPACE/impact/m.sh" run rust cargo-build -- cargo build --locked
+          "$GITHUB_WORKSPACE/impact/m.sh" run rust cargo-test -- cargo test --locked
+          "$GITHUB_WORKSPACE/impact/m.sh" run rust cargo-clean -- cargo clean
+
+      - name: Python (pallets/flask 3.1.0)
+        run: |
+          impact/m.sh run python clone -- git clone --quiet --depth 1 --branch 3.1.0 https://github.com/pallets/flask "$SRC/flask"
+          cd "$SRC/flask"
+          python3 -m venv .venv
+          "$GITHUB_WORKSPACE/impact/m.sh" run python pip-install -- .venv/bin/pip install --quiet -e . pytest asgiref python-dotenv
+          "$GITHUB_WORKSPACE/impact/m.sh" run python pytest -- .venv/bin/python -m pytest -q -p no:cacheprovider tests
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+          cache: false
+      - name: Go (gin-gonic/gin v1.10.0)
+        run: |
+          impact/m.sh run go clone -- git clone --quiet --depth 1 --branch v1.10.0 https://github.com/gin-gonic/gin "$SRC/gin"
+          cd "$SRC/gin"
+          "$GITHUB_WORKSPACE/impact/m.sh" run go go-test -- go test ./...
+
+      - name: Java (google/gson 2.11.0, module gson only)
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME_17_ARM64:-$JAVA_HOME}}"
+          impact/m.sh run java clone -- git clone --quiet --depth 1 --branch gson-parent-2.11.0 https://github.com/google/gson "$SRC/gson"
+          cd "$SRC/gson"
+          "$GITHUB_WORKSPACE/impact/m.sh" run java mvn-test -- mvn -B -pl gson test
+
+      - name: Docker
+        run: |
+          mkdir -p "$SRC/docker"
+          printf 'FROM python:3.13-slim\nRUN pip install --no-cache-dir requests flask\n' >"$SRC/docker/Dockerfile"
+          impact/m.sh run docker build -- docker build --tag impact-app "$SRC/docker"
+          impact/m.sh run docker pg-run -- bash -c 'docker run --detach --name pg --env POSTGRES_PASSWORD=pw postgres:16 && for i in $(seq 60); do docker exec pg pg_isready -U postgres && exit 0; sleep 1; done; exit 1'
+          impact/m.sh run docker pg-rm -- docker rm --force pg
+          impact/m.sh run docker rmi -- docker rmi impact-app postgres:16 python:3.13-slim
+          impact/m.sh run docker prune -- docker system prune --all --force
+
+      - name: Job total
+        if: always()
+        run: |
+          impact/m.sh end job total done
+          docker ps --all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: impact-build-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.rep }}
+          path: ${{ github.workspace }}/../measure-out
+          if-no-files-found: warn
