@@ -22,7 +22,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      M_OUT_DIR: ${{ github.workspace }}/../measure-out
+      M_OUT_DIR: ${{ github.workspace }}/measure-out
       M_LABEL: ${{ matrix.os }}
       M_MODE: ${{ matrix.mode }}
       M_REP: ${{ matrix.rep }}
@@ -84,7 +84,7 @@ jobs:
         if: always()
         with:
           name: impact-${{ matrix.workload }}-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.rep }}
-          path: ${{ github.workspace }}/../measure-out
+          path: ${{ github.workspace }}/measure-out
           if-no-files-found: warn
 
   build:
@@ -107,7 +107,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      M_OUT_DIR: ${{ github.workspace }}/../measure-out
+      M_OUT_DIR: ${{ github.workspace }}/measure-out
       M_LABEL: ${{ matrix.os }}
       M_MODE: ${{ matrix.mode }}
       M_REP: ${{ matrix.rep }}
@@ -124,10 +124,10 @@ jobs:
           mkdir -p "$SRC"
           impact/m.sh begin job total
 
-      - name: Node (expressjs/express v5.1.0)
+      - name: Node (winstonjs/winston v3.17.0)
         run: |
-          impact/m.sh run node clone -- git clone --quiet --depth 1 --branch v5.1.0 https://github.com/expressjs/express "$SRC/express"
-          cd "$SRC/express"
+          impact/m.sh run node clone -- git clone --quiet --depth 1 --branch v3.17.0 https://github.com/winstonjs/winston "$SRC/winston"
+          cd "$SRC/winston"
           "$GITHUB_WORKSPACE/impact/m.sh" run node npm-ci-1 -- npm ci --no-audit --no-fund
           "$GITHUB_WORKSPACE/impact/m.sh" run node npm-test -- npm test
           "$GITHUB_WORKSPACE/impact/m.sh" run node npm-ci-2 -- npm ci --no-audit --no-fund
@@ -145,7 +145,7 @@ jobs:
           impact/m.sh run python clone -- git clone --quiet --depth 1 --branch 3.1.0 https://github.com/pallets/flask "$SRC/flask"
           cd "$SRC/flask"
           python3 -m venv .venv
-          "$GITHUB_WORKSPACE/impact/m.sh" run python pip-install -- .venv/bin/pip install --quiet -e . pytest asgiref python-dotenv
+          "$GITHUB_WORKSPACE/impact/m.sh" run python pip-install -- .venv/bin/pip install --quiet -e . pytest==8.3.4 asgiref python-dotenv
           "$GITHUB_WORKSPACE/impact/m.sh" run python pytest -- .venv/bin/python -m pytest -q -p no:cacheprovider tests
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -172,7 +172,7 @@ jobs:
           impact/m.sh run docker build -- docker build --tag impact-app "$SRC/docker"
           impact/m.sh run docker pg-run -- bash -c 'docker run --detach --name pg --env POSTGRES_PASSWORD=pw postgres:16 && for i in $(seq 60); do docker exec pg pg_isready -U postgres && exit 0; sleep 1; done; exit 1'
           impact/m.sh run docker pg-rm -- docker rm --force pg
-          impact/m.sh run docker rmi -- docker rmi impact-app postgres:16 python:3.13-slim
+          impact/m.sh run docker rmi -- docker rmi impact-app postgres:16
           impact/m.sh run docker prune -- docker system prune --all --force
 
       - name: Job total
@@ -184,5 +184,5 @@ jobs:
         if: always()
         with:
           name: impact-build-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.rep }}
-          path: ${{ github.workspace }}/../measure-out
+          path: ${{ github.workspace }}/measure-out
           if-no-files-found: warn
